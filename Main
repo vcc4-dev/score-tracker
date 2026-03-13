@@ -1,0 +1,223 @@
+score-tracker
+│
+├── main.py
+├── stats.json
+└── templates
+     └── index.html
+from flask import Flask, request, jsonify, render_template
+import json
+import os
+
+app = Flask(__name__)
+
+STATS_FILE = "stats.json"
+
+# Load stats
+if os.path.exists(STATS_FILE):
+    with open(STATS_FILE, "r") as f:
+        stats = json.load(f)
+else:
+    stats = {}
+
+last_round = -1
+
+
+def save_stats():
+    with open(STATS_FILE, "w") as f:
+        json.dump(stats, f, indent=4)
+
+
+@app.route("/")
+def home():
+    return render_template("index.html")
+
+
+@app.route("/api/leaderboard")
+def leaderboard():
+
+    players = list(stats.values())
+
+    # K/D calculation
+    for p in players:
+        deaths = p["deaths"] if p["deaths"] > 0 else 1
+        p["kd"] = round(p["kills"] / deaths, 2)
+
+    players = sorted(players, key=lambda x: x["kills"], reverse=True)
+
+    goat = max(players, key=lambda x: x["kd"]) if players else None
+    clown = min(players, key=lambda x: x["kd"]) if players else None
+
+    return jsonify({
+        "leaderboard": players,
+        "goat": goat,
+        "clown": clown
+    })
+
+
+@app.route("/api/gsi", methods=["POST"])
+def gsi():
+
+    global last_round
+
+    data = request.json
+
+    player = data.get("player", {})
+    map_data = data.get("map", {})
+    round_data = data.get("round", {})
+
+    player_id = player.get("steamid") or player.get("name")
+
+    if not player_id:
+        return "", 200
+
+    current_round = map_data.get("round")
+
+    if round_data.get("phase") == "over" and current_round != last_round:
+
+        last_round = current_round
+
+        match_stats = player.get("match_stats", {})
+
+        if player_id not in stats:
+            stats[player_id] = {
+                "name": player.get("name"),
+                "kills": 0,
+                "deaths": 0,
+                "mvps": 0
+            }
+
+        stats[player_id]["kills"] = match_stats.get("kills", 0)
+        stats[player_id]["deaths"] = match_stats.get("deaths", 0)
+        stats[player_id]["mvps"] = match_stats.get("mvps", 0)
+
+        save_stats()
+
+        print("Updated:", player.get("name"))
+
+    return "", 200
+<!DOCTYPE html>
+<html>
+
+<head>
+
+<title>CS2 Live Tracker</title>
+
+<style>
+
+body{
+background:#0f172a;
+color:white;
+font-family:Arial;
+text-align:center;
+}
+
+h1{
+margin-top:20px;
+}
+
+.card{
+background:#1e293b;
+padding:15px;
+margin:10px;
+border-radius:10px;
+display:inline-block;
+width:200px;
+}
+
+table{
+margin:auto;
+width:70%;
+border-collapse:collapse;
+margin-top:20px;
+}
+
+th,td{
+padding:12px;
+border-bottom:1px solid #334155;
+}
+
+th{
+color:#22c55e;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h1>🎮 CS2 Live Leaderboard</h1>
+
+<div id="goat" class="card"></div>
+<div id="clown" class="card"></div>
+
+<table>
+
+<thead>
+
+<tr>
+<th>Rank</th>
+<th>Player</th>
+<th>Kills</th>
+<th>Deaths</th>
+<th>MVPs</th>
+<th>K/D</th>
+</tr>
+
+</thead>
+
+<tbody id="leaderboard"></tbody>
+
+</table>
+
+<script>
+
+async function loadStats(){
+
+const res = await fetch("/api/leaderboard")
+const data = await res.json()
+
+const board = document.getElementById("leaderboard")
+board.innerHTML = ""
+
+data.leaderboard.forEach((p,i)=>{
+
+board.innerHTML += `
+<tr>
+<td>${i+1}</td>
+<td>${p.name}</td>
+<td>${p.kills}</td>
+<td>${p.deaths}</td>
+<td>${p.mvps}</td>
+<td>${p.kd}</td>
+</tr>
+`
+
+})
+
+if(data.goat){
+
+document.getElementById("goat").innerHTML =
+`🐐 GOAT<br>${data.goat.name}<br>K/D ${data.goat.kd}`
+
+}
+
+if(data.clown){
+
+document.getElementById("clown").innerHTML =
+`🤡 Clown<br>${data.clown.name}<br>K/D ${data.clown.kd}`
+
+}
+
+}
+
+setInterval(loadStats,2000)
+
+loadStats()
+
+</script>
+
+</body>
+</html>
+
+app.run(host="0.0.0.0", port=3000)
